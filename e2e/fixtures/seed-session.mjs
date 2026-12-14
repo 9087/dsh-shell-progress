@@ -168,11 +168,13 @@ const LIVE_COMMAND = [
  */
 const SOLE_CALL = 'call-live-sole-1'
 /**
- * Forty-five seconds, not twenty: the suite now shoots TWO figures (each with its own boot and
- * hover) between the start of this run and the check that reads its one segment in flight, and
- * a run that ends first reads as "never running" rather than as a failure of the card.
+ * Long enough to still be asleep when the suite reaches the check. The comment above used to
+ * say forty-five seconds; the check now comes later (the transcript expansion waits for the
+ * shell's fold animation to settle, and the hover card is found through the content instead
+ * of a `body > div` guess), and a run that ends first reads as "never running" rather than as
+ * a failure of the card. The host's teardown kills the shell either way.
  */
-const SOLE_COMMAND = "& { Start-Sleep -Seconds 45; Write-Output 'one line' }"
+const SOLE_COMMAND = "& { Start-Sleep -Seconds 120; Write-Output 'one line' }"
 
 /** The same four-step command under a second call id, so one card can be English-named. */
 const LIVE_CALL_ZH = 'call-live-zh-1'
@@ -251,9 +253,19 @@ function startLiveRuns(ctx) {
   const log = (message) => process.stdout.write(`SHELL_PROGRESS_E2E_LIVE ${message}\n`)
   const controller = new AbortController()
   const start = async () => {
+    /** The registered tool, or undefined — 0.3 throws until the tool registry has a root. */
+    const lookup = () => {
+      try {
+        return ctx.get('tools')?.get('shell_progress_pwsh')
+      } catch {
+        // DSH 0.3 raises ToolRegistryUnavailableError while the profile's tool-registry
+        // plugin is still selecting its root; the poll below waits for it to land.
+        return undefined
+      }
+    }
     let tool
     for (let attempt = 0; attempt < 150 && tool === undefined; attempt += 1) {
-      tool = ctx.get('tools')?.get('shell_progress_pwsh')
+      tool = lookup()
       if (tool === undefined) await new Promise((resolve) => { setTimeout(resolve, 200) })
     }
     if (tool === undefined) {
@@ -281,17 +293,54 @@ function startLiveRuns(ctx) {
 }
 
 /**
- * Publish the fixture session.
+ * Publish the fixture session on whichever session API the host provides.
+ * @param ctx - the host context.
+ */
+export function apply(ctx) {
+  if (ctx.sessions.get(SESSION_ID) !== undefined) return // idempotent across a re-apply
+  if (typeof ctx.sessions.create === 'function') {
+    // DSH 0.2: the session store creates and publishes a live session in one call.
+    seedSession(ctx, ctx.sessions.create(SESSION_ID, { meta: { cwd: CWD } }))
+    return
+  }
+  // DSH 0.3: the store no longer creates. Session data comes from the `sessionData` service
+  // and the session is prepared, entered and announced in three steps. Creation is async,
+  // and the throwaway boot treats a pending activation as "did not activate", so it runs
+  // detached and reports through the same WARN marker the rest of the fixture uses.
+  void publishSession03(ctx)
+}
+
+/**
+ * Create and publish the fixture session through the DSH 0.3 store API.
+ * @param ctx - the host context.
+ */
+async function publishSession03(ctx) {
+  const warn = (message) => process.stdout.write(`SHELL_PROGRESS_E2E_WARN ${message}\n`)
+  try {
+    const sessionData = ctx.get('sessionData')
+    if (sessionData === undefined) throw new Error('the sessionData service is not loaded')
+    const data = await sessionData.create(SESSION_ID, { cwd: CWD })
+    const session = ctx.sessions.prepare(data, { mode: 'create' })
+    const detach = ctx.sessions.enter(session)
+    ctx.effect(() => detach)
+    ctx.sessions.announce(session)
+    seedSession(ctx, session)
+  } catch (error) {
+    warn(`DSH 0.3 session creation failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+  }
+}
+
+/**
+ * Append the fixture's events to a live session, start the live runs and announce the marker.
  *
  * Event order matters twice over: a step cannot start before a turn, and
  * `turn/start` is the one thing that clears the session list's `blank` flag —
  * which the client's `restoreSelection` requires before it will open a saved
  * session instead of creating a fresh blank one.
  * @param ctx - the host context.
+ * @param session - the live session to seed.
  */
-export function apply(ctx) {
-  if (ctx.sessions.get(SESSION_ID) !== undefined) return // idempotent across a re-apply
-  const session = ctx.sessions.create(SESSION_ID, { meta: { cwd: CWD } })
+function seedSession(ctx, session) {
 
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 })

@@ -391,6 +391,12 @@ test.describe('the shell_progress card in a real shell', () => {
     await body.getByText('shell_progress').first().click({ timeout: 10_000 }).catch(() => {})
     await revealCard(card)
     await page.screenshot({ path: SHOT.replace('.png', '-expanded.png'), fullPage: true })
+    // The pointer is still where the expand click landed — which, once the card opens,
+    // can be over a step row and its hover scale. Move it off and let that 120ms
+    // transition finish, or the dot's resting `transform: none` reads as a mid-scale
+    // matrix (1.37 of the way to 1.5) and trips the "no triangle rotation" assertion.
+    await page.mouse.move(0, 0)
+    await page.waitForTimeout(250)
     const expanded = await page.locator(`[data-chat-call-id="${PROGRESS_CALL}"]`).evaluate(
       (node) => (node.textContent ?? ''),
     )
@@ -852,7 +858,10 @@ test.describe('the shell_progress card in a real shell', () => {
     // role of its own, so it is found by the content this plugin renders
     // (`data-step-card`) and by its parent — the portaled frame whose insets the
     // measurement below is about. The pointer is still on the segment, so it is open.
-    const cardFrame = page.locator('body > div:has(> [data-step-card])').first()
+    // The portal's wrapper is NOT assumed to be a `div`: 0.2.2-rc.5 portals it inside a
+    // `span._portal`, so `body > div:has(...)` matched nothing and waited out its
+    // timeout. The frame is whatever the content's parent is.
+    const cardFrame = page.locator('[data-step-card]').first().locator('xpath=..')
     await cardFrame.waitFor({ state: 'visible', timeout: 10_000 })
     const hover = await cardFrame.evaluate((node) => {
       const content = node.querySelector('[data-step-card]')
@@ -926,7 +935,7 @@ test.describe('the shell_progress card in a real shell', () => {
       const steps = card.locator('[role="progressbar"] [data-phase]')
       /** Every hover card currently open, in DOM order. */
       const openCards = async (): Promise<{ command: string | null; note: string | null }[]> =>
-        await page.locator('body > div:has(> [data-step-card])').evaluateAll((nodes) => nodes.map((node) => ({
+        await page.locator('[data-step-card]').evaluateAll((nodes) => nodes.map((node) => ({
           command: node.querySelector('[data-card-command]')?.textContent ?? null,
           note: node.querySelector('[data-card-note]')?.textContent ?? null,
         })))
@@ -1740,7 +1749,7 @@ async function captureFigure(
     const hoverSegment = hoverTarget.locator('[role="progressbar"] [data-phase]').nth(1)
     await expect(hoverSegment, `${hoverCallId}'s bar is not on screen`).toBeVisible({ timeout: 10_000 })
     await hoverSegment.hover({ timeout: 10_000 })
-    const portal = page.locator('body > div:has(> [data-step-card])').first()
+    const portal = page.locator('[data-step-card]').first().locator('xpath=..')
     await expect(portal, `${hoverCallId}'s segment opened no hover card`).toBeVisible({ timeout: 10_000 })
     await expect(
       portal.locator('[data-card-note="true"]'),
@@ -1803,14 +1812,61 @@ async function expandTranscript(page: import('@playwright/test').Page): Promise<
   for (let round = 0; round < 5; round += 1) {
     const collapsed = page.locator('[aria-expanded="false"]')
     const boxes = await collapsed.evaluateAll((nodes) => nodes.map((node) => {
+      // Only the wide disclosure controls in the conversation column, and never the call
+      // rows themselves: a call row's own `aria-expanded` opens the CARD, which this
+      // measurement wants closed. A scroller-based search is no use here — the first call
+      // row sits in the folded turn, whose scroller is collapsed to 0px, so nothing is
+      // "inside" it. The wide fold rows are the turn ("Completed in 1s") and the process
+      // box ("Called tools and ran commands"); the header's "…" button (28px) and the
+      // composer's model menu (183px, at the bottom) are excluded by width and height.
+      // (On 0.2.2-rc.5 the old `x > 300` filter clicked the header's "…" button, so the
+      // folded turn never opened and its body stayed 0px high while the content was laid
+      // out: 98px of "scrollable overflow" in a box that paints nothing.)
       const box = node.getBoundingClientRect()
-      return { x: box.x, width: box.width, height: box.height }
+      return {
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+        controls: node.getAttribute('aria-controls'),
+        inCall: node.closest('[data-chat-call-id]') !== null,
+      }
     }))
-    const index = boxes.findIndex((box) => box.width > 0 && box.height > 0 && box.x > 300)
+    const index = boxes.findIndex((box) => !box.inCall
+      && box.x > 300
+      && box.width > 150
+      && box.height > 0
+      && box.y > 60
+      && box.y < page.viewportSize()!.height - 120)
     if (index < 0) return
     await collapsed.nth(index).click({ timeout: 5_000 }).catch(() => {})
-    await page.waitForTimeout(150)
+    // Wait for the fold to SETTLE, not just to start: the shell animates a disclosure's
+    // height, and a fixed short wait can catch a mid-transition frame. Poll the controlled
+    // box until its height stops changing.
+    await waitForSettledHeight(page, boxes[index]?.controls ?? null)
+    await page.waitForTimeout(120)
   }
+}
+
+/**
+ * Wait for the box a disclosure controls to stop resizing, then a couple of frames more.
+ * @param page - the page holding the disclosure.
+ * @param id - the `aria-controls` id of the controlled box, when the toggle names one.
+ */
+async function waitForSettledHeight(page: import('@playwright/test').Page, id: string | null): Promise<void> {
+  if (id === null) {
+    await page.waitForTimeout(350)
+    return
+  }
+  await page.waitForFunction((controlId) => {
+    const element = document.getElementById(controlId)
+    if (element === null) return false
+    const height = element.getBoundingClientRect().height
+    const probe = (window as unknown as { __dshExpandProbe?: { height: number, stable: number } }).__dshExpandProbe
+    const stable = probe !== undefined && Math.abs(probe.height - height) < 0.01 ? probe.stable + 1 : 0
+    ;(window as unknown as { __dshExpandProbe?: { height: number, stable: number } }).__dshExpandProbe = { height, stable }
+    return stable >= 2
+  }, id, { timeout: 4_000, polling: 80 }).catch(() => {})
 }
 
 /**

@@ -3,18 +3,20 @@ name: harness matrix
 # The only real answer to "will this still work after the host upgrades".
 #
 # `ci.yml` pins the harness packages in devDependencies, so it tests exactly ONE
-# host version — the one this repository happens to declare. This job re-runs
+# host version — the one its devDependencies pin. This job re-runs
 # the three suites that cross the plugin/host seam (the registered tool driven
 # through `apply`, the pwsh planner, the bash planner) once per published
 # harness version, so a host-side change becomes a red job here instead of a bug
 # report from someone whose host moved.
 #
-# BLOCKING vs PROBE. The versions INSIDE the declared peer range
-# (`^0.2.0-rc.2` for @deepseek-ai/dsh-{tools,llm,sandbox}) are the ones this
-# plugin promises to support, so a failure there is this repository's problem
-# and must red the build. The newest published version is a PROBE: it may sit
-# outside the range, it is allowed to fail, and its only job is to tell us about
-# the future without turning CI red today.
+# BLOCKING vs PROBE. This plugin declares NO host version range — no `engines.dsh`,
+# and the `@deepseek-ai/dsh-{tools,llm,sandbox}` peers are `*` — so the host's
+# compatibility gate never rejects it on a new release (the same posture as
+# dsh-diff-approval, which needs no DSH peers at all only because its host half
+# imports no DSH package). The matrix is therefore the only host-version guard:
+# every BLOCKING row is a host release this repository has verified by hand, and a
+# failure there must red the build. An alpha rides along as a PROBE: it is allowed
+# to fail, and its only job is to tell us about the future without turning CI red.
 on:
   push:
     branches: [main]
@@ -25,21 +27,22 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     strategy:
-      # One version failing must not cancel the others: the pins and the probe
-      # are independent facts.
+      # One version failing must not cancel the others: the verified rows and the
+      # probe are independent facts.
       fail-fast: false
       matrix:
         include:
-          # The registry as read on 2026-10-15 (`npm view <pkg> versions` and
-          # `dist-tags`): `next` = 0.2.0-rc.2, `alpha` = 0.2.1-alpha.3, `latest`
-          # = a stale 0.0.1-rc.1. 0.2.0-rc.2 is the ONLY published version that
-          # satisfies ^0.2.0-rc.2 (checked with semver 7.8.5: 0.2.0-rc.1 and
-          # 0.2.1-alpha.3 are both outside), so it is the only BLOCKING pin.
+          # The OLDEST host this repository verifies (React 18, the 0.2 shell).
           - harness: '0.2.0-rc.2'
             blocking: 'true'
-          # PROBE — the newest published version, outside the peer range, and
-          # therefore NON-BLOCKING via `continue-on-error` below. It passes
-          # locally as of this commit; that is information, not a promise.
+          # The current release line and the version `latest` points at: 0.3 changed
+          # the session-store API (no `sessions.create`), the tool-registry selection
+          # (a root is selected by plugin, `ctx.tools.get()` throws until it is) and the
+          # client runtime (React 19) — verified, so it is BLOCKING.
+          - harness: '0.3.0-rc.1'
+            blocking: 'true'
+          # An ALPHA host, kept as a PROBE: alphas are not a promise, so its failures
+          # are reported, not gating.
           # Measured caveat: installing a version this young also made pnpm
           # write its release-age exclusion (`minimumReleaseAgeExclude`) into a
           # NEW, UNTRACKED `pnpm-workspace.yaml`. Ephemeral and harmless on a
@@ -80,10 +83,11 @@ jobs:
         run: |
           cp package.json /tmp/matrix-package.json
           cp pnpm-lock.yaml /tmp/matrix-pnpm-lock.yaml
-          pnpm add -D \
-            "@deepseek-ai/dsh-tools@${HARNESS}" \
-            "@deepseek-ai/dsh-llm@${HARNESS}" \
-            "@deepseek-ai/dsh-sandbox@${HARNESS}"
+          # EVERY DSH package this repository builds against, not only the three the
+          # host half imports: a 0.3 tool package must not be typechecked beside a 0.2
+          # client package, or the row would test a mixture no host ever ships.
+          specs=$(node -p "Object.keys(require('./package.json').devDependencies).filter((name) => name.startsWith('@deepseek-ai/dsh')).map((name) => name + '@' + process.env.HARNESS).join(' ')")
+          pnpm add -D ${specs}
       # BUILD FIRST, exactly like `ci.yml`. `pnpm run build` is also the only
       # typecheck the host half gets against these versions (`tsc -b`), and the
       # suites are documented as build-then-test.
@@ -92,7 +96,11 @@ jobs:
       # install step left behind. The job is worthless if this line does not
       # name the matrix version.
       - name: prove which harness version the suites will use
-        run: node -p "['dsh-tools','dsh-llm','dsh-sandbox'].map((n) => n + '=' + require('./node_modules/@deepseek-ai/' + n + '/package.json').version).join(' ')"
+        env:
+          HARNESS: ${{ matrix.harness }}
+        run: |
+          node -p "Object.entries(require('./package.json').devDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh')).map(([name]) => name + '=' + require('./node_modules/' + name + '/package.json').version).join('\n')"
+          node -e "const wrong = Object.keys(require('./package.json').devDependencies).filter((name) => name.startsWith('@deepseek-ai/dsh')).filter((name) => require('./node_modules/' + name + '/package.json').version !== process.env.HARNESS); if (wrong.length > 0) { console.error('not at ' + String(process.env.HARNESS) + ': ' + wrong.join(', ')); process.exit(1) }"
       - run: pnpm vitest run tests/apply.spec.ts tests/pwshtree.spec.ts tests/bashtree.spec.ts
       # `--no-save`'s whole promise, kept explicitly and checked rather than
       # asserted in prose. `always()` so a failed suite still leaves the

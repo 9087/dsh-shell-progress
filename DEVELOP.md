@@ -55,8 +55,8 @@ different question — they are not three flavours of the same check:
 
 | Workflow | What it does |
 |---|---|
-| [`ci.yml`](.github/workflows/ci.yml) | Typechecks, builds and runs the unit suite against the harness version pinned in `devDependencies` — ONE host version, the one this repository declares. |
-| [`harness-matrix.yml`](.github/workflows/harness-matrix.yml) | Re-runs the three suites that cross the plugin/host seam (the registered tool driven through `apply`, the pwsh planner, the bash planner) once per published harness version — the only real answer to "will this still work after the host upgrades". A version inside the declared peer range blocks the build; the newest published version rides along as a non-blocking probe. |
+| [`ci.yml`](.github/workflows/ci.yml) | Typechecks, builds and runs the unit suite against the harness version pinned in `devDependencies` — ONE host version (currently 0.3.0-rc.1); the plugin itself declares no host range. |
+| [`harness-matrix.yml`](.github/workflows/harness-matrix.yml) | Re-runs the three suites that cross the plugin/host seam (the registered tool driven through `apply`, the pwsh planner, the bash planner) once per host version listed in its matrix — the only real answer to "will this still work after the host upgrades", since the plugin declares no host version range. Every blocking row is a host release verified by hand (currently 0.2.0-rc.2 and 0.3.0-rc.1); an alpha rides along as a non-blocking probe. |
 | [`release.yml`](.github/workflows/release.yml) | On a `v*` tag: the same gate, then `npm publish --provenance` through Trusted Publishing (OIDC — no token anywhere), then a GitHub Release. Its publishing side is [`PUBLISH.md`](PUBLISH.md). |
 
 The first two badges point at `main`; the release badge is pinned to a tag,

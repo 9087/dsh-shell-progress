@@ -78,15 +78,17 @@ describe('what the host provides is never a runtime dependency', () => {
     expect(Object.keys(dependencies)).toContain('@shikijs/langs')
   })
 
-  it('pins the version gate: the host-provided services stay optional peers', async () => {
+  it('keeps the host-provided services as optional peers (by name)', async () => {
     const { peerDependencies, dependencies } = await classification()
     // The bundle's own specifier list is NOT a usable check here: it also carries packages
     // reached transitively through the framework (`cordis`, `cosmokit`, `dsh-pwsh-local`,
     // …), which the plugin neither declares nor controls. What is worth pinning is the
-    // decision itself: these four are the host's to provide, so they are PEERS — which
-    // expresses the compatible RANGE (a mismatched host becomes reportable) and keeps them
-    // external in the host bundle — and they must never drift back into `dependencies`,
-    // where pnpm would install a second copy into the consumer's profile.
+    // decision itself: these four are the host's to provide, so they are PEERS and they must
+    // never drift back into `dependencies`, where pnpm would install a second copy into the
+    // consumer's profile. The NAME is also the routing key: DSH's profile resolver sends a
+    // linked plugin's peer import to the host's own copy only when the package.json lists
+    // that name in peerDependencies (dsh-app-boot `routeLinked`), so the names stay. Their
+    // ranges are `*` — see the next test: no host version is pinned.
     const services = [
       '@deepseek-ai/dsh-llm',
       '@deepseek-ai/dsh-sandbox',
@@ -96,6 +98,21 @@ describe('what the host provides is never a runtime dependency', () => {
     for (const name of services) {
       expect(Object.keys(peerDependencies), `${name} must stay a peer`).toContain(name)
       expect(Object.keys(dependencies), `${name} must not be a runtime dependency`).not.toContain(name)
+    }
+  })
+
+  it('declares no DSH version restriction', async () => {
+    const manifest = JSON.parse(await readFile(join(PROJECT_ROOT, 'package.json'), 'utf8')) as {
+      engines?: Record<string, string>
+      peerDependencies?: Record<string, string>
+    }
+    // DSH 0.3's compatibility gate: an `engines.dsh` range decides ALONE and would reject a
+    // host outside it; without one, every `@deepseek-ai/dsh` / `@deepseek-ai/dsh-*` peer range
+    // is checked instead. Neither may narrow the host — this plugin, like dsh-diff-approval,
+    // loads on any host release and lets the harness matrix carry the "verified on" evidence.
+    expect(manifest.engines?.dsh, 'engines.dsh decides alone and would reject hosts outside it').toBeUndefined()
+    for (const name of ['@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-sandbox', '@deepseek-ai/dsh-tools']) {
+      expect(manifest.peerDependencies?.[name], `${name} must not carry a DSH version range`).toBe('*')
     }
   })
 })

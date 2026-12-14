@@ -104,13 +104,15 @@ softened: an unverified entry says so.
      (check run 116585960444), and `smoke (0.2.1-alpha.3, false)`, the
      non-blocking probe (116585959830). The gate earned its keep getting there:
      the run that first reached it found a real POSIX defect (entry 11).
-   - Operational note: the job's BLOCKING set currently holds one entry,
-     `0.2.0-rc.2`, because it is the only published version inside the declared
-     peer range (`^0.2.0-rc.2`). The newest published version rides beside it as
-     a non-blocking probe. So whenever the peer range widens or the pinned
-     harness is bumped, a version MUST be added to the blocking set in the same
-     change — otherwise the gate keeps running, keeps passing, and silently stops
-     testing anything.
+   - Operational note: the BLOCKING set is the host versions this repository verifies
+     by hand, because the plugin itself declares no host range (no `engines.dsh`; the
+     DSH peers are `*`, the same "no version pin" posture as dsh-diff-approval). It
+     currently holds two — `0.2.0-rc.2`, the oldest host, and `0.3.0-rc.1`, the release
+     that changed the session-store API, the tool-registry selection and the client
+     runtime; an alpha rides beside them as a non-blocking probe. So whenever a host
+     release is verified (or the pinned harness is bumped), a version MUST be added to
+     the blocking set in the same change — otherwise the gate keeps running, keeps
+     passing, and silently stops testing anything.
 
 9. `import.meta.dirname` requires Node ≥ 20.11, which `package.json`'s
    `engines.node` now declares (`"node": ">=20.11"`). **accepted**

@@ -70,3 +70,31 @@ the way `@deepseek-ai/dsh-pwsh-local` does (PowerShell 7 install → `pwsh` on
 PATH → in-box Windows PowerShell), because on a host without PowerShell 7 the
 seam really does run 5.1. `DSH_PWSH_PATH` overrides the search. When no shell
 can be spawned the suite reports skips, not failures.
+
+## The DSH 0.3 sandbox run
+
+The browser suite resolves its host through `e2e/helpers/host.ts`: `DSH_BIN`
+wins, then a `dsh` shim on PATH, then the newest npx cache entry. To run the
+same spec against 0.3 without touching the installed host, point `DSH_BIN` at a
+scratch install (the same arrangement the dsh-diff-approval sandbox uses):
+
+```powershell
+npm --prefix C:\PROJECTS\_scratch\dsh-030rc1 install   # @deepseek-ai/dsh@0.3.0-rc.1
+$env:DSH_BIN = 'C:\PROJECTS\_scratch\dsh-030rc1\node_modules\@deepseek-ai\dsh\lib\bin.js'
+pnpm exec playwright test e2e/card.spec.ts
+```
+
+Two host-side differences the fixture and the spec absorb, so a future edit does
+not re-learn them:
+
+- `e2e/fixtures/seed-session.mjs` detects the session API: 0.2's
+  `ctx.sessions.create`, or 0.3's `sessionData.create` +
+  `sessions.prepare/enter/announce`. `ctx.tools.get()` throws
+  `ToolRegistryUnavailableError` for the first second or two on 0.3 (until the
+  tool-registry plugin has selected its root); the live-run poll treats that as
+  "not yet", not as "no tool".
+- The shell DOM differs between the two lines: the hover card's portal wrapper
+  is a `span._portal` on 0.2.2-rc.5 (the spec finds the frame as the
+  `[data-step-card]`'s parent, not as `body > div`). `expandTranscript` clicks
+  only the wide fold rows in the conversation column, never a call row and never
+  the header's "…" button.
