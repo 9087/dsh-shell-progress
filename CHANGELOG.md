@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.0](https://github.com/9087/dsh-shell-progress/compare/v0.9.1...v0.10.0) (2026-12-17)
+
+### Features
+
+* **compat:** support DSH 0.3 with no host version pin ([12de565](https://github.com/9087/dsh-shell-progress/commit/12de5654cbf8afb1d0d5fe1e5ea9751383eb0cd5))
+
 ## [0.9.1](https://github.com/9087/dsh-shell-progress/compare/v0.9.0...v0.9.1) (2026-10-28)
 
 ### Bug Fixes
